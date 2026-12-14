@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sistema de Citas Médicas · Prototipo</title>
+<style>
+:root { color-scheme: light; --ink:#14263a; --muted:#4d6176; --navy:#162e48; --accent:#075f60; --bg:#f2f6f9; --line:#d6e2eb; }
+* { box-sizing:border-box; }
+body { margin:0; font: 16px/1.5 system-ui,sans-serif; color:var(--ink); background:var(--bg); }
+header { background:var(--navy); color:white; }
+.header, main { width:min(100% - 2rem, 68rem); margin:auto; }
+.header { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap; padding:1rem 0; }
+.brand { display:flex; align-items:center; gap:.65rem; font-weight:750; }
+.brand span { display:grid; place-items:center; background:#d2f4eb; color:#004e4d; border-radius:.5rem; width:2rem; height:2rem; font-size:1.5rem; }
+.header button { background:transparent; border-color:#adc1d6; }
+main { margin-block:2rem; }
+h1 { font-size:clamp(1.8rem,4vw,2.55rem); line-height:1.12; margin:0 0 .6rem; }
+h2 { font-size:1.2rem; margin:0 0 .8rem; }
+p { margin:.5rem 0 1rem; }
+small,.muted { color:var(--muted); }
+.layout { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(16rem,1fr); gap:1rem; align-items:start; margin-top:1.4rem; }
+.card { padding:1.4rem; border:1px solid var(--line); border-radius:1rem; background:white; }
+.signin { max-width:34rem; margin:3rem auto; }
+label { font-weight:650; display:block; margin:.8rem 0 .25rem; }
+select, input, button { font:inherit; }
+select, input { width:100%; min-height:44px; border:1px solid #9eafbf; color:var(--ink); background:white; border-radius:.5rem; padding:.55rem .75rem; }
+button { cursor:pointer; color:white; background:var(--accent); border:1px solid transparent; font-weight:700; border-radius:.5rem; min-height:44px; padding:.5rem .85rem; }
+button.secondary { color:var(--accent); background:white; border-color:var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid #1d78bf; outline-offset:3px; }
+button[disabled] { opacity:.6; cursor:default; }
+.hours { display:flex; flex-wrap:wrap; gap:.55rem; margin:1rem 0; }
+.hours button[aria-pressed="true"] { background:var(--accent); color:white; }
+.actions { display:flex; gap:.55rem; flex-wrap:wrap; margin-top:1rem; }
+.entry { border-top:1px solid var(--line); padding:.85rem 0; display:grid; gap:.25rem; }
+.entry:first-of-type { border-top:0; }
+.pill { width:max-content; padding:.15rem .6rem; border-radius:1rem; background:#def5ee; color:#07504a; font-size:.875rem; font-weight:700; }
+.notice { background:#e3f4ef; border:1px solid #bcdfd6; color:#124942; border-radius:.65rem; padding:.7rem .85rem; margin-top:1rem; }
+[hidden] { display:none !important; }
+@media(max-width:700px) { .layout { grid-template-columns:1fr; } .signin { margin:1.5rem auto; } .card { padding:1rem; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="header">
+    <div class="brand"><span aria-hidden="true">+</span>Sistema de Citas Médicas</div>
+    <button id="back" hidden>Cambiar perfil</button>
+  </div>
+</header>
+<main>
+  <section class="card signin" id="login" aria-labelledby="login-title">
+    <h1 id="login-title" tabindex="-1">Acceso de demostración</h1>
+    <p class="muted">Selecciona un perfil para recorrer el prototipo con datos simulados.</p>
+    <form id="start">
+      <label for="role">Perfil</label>
+      <select id="role">
+        <option>Paciente</option><option>Recepción</option><option>Profesional</option><option>Administración</option>
+      </select>
+      <div class="actions"><button>Entrar al prototipo</button></div>
+    </form>
+  </section>
+  <section id="panel" hidden aria-labelledby="heading">
+    <h1 id="heading" tabindex="-1"></h1>
+    <p id="intro" class="muted"></p>
+    <div class="layout">
+      <div class="card" id="main-card"></div>
+      <div class="card" id="side-card"></div>
+    </div>
+    <div id="status" class="notice" role="status" hidden></div>
+  </section>
+</main>
+<script>
+const panel = document.getElementById('panel');
+const login = document.getElementById('login');
+const back = document.getElementById('back');
+const heading = document.getElementById('heading');
+const intro = document.getElementById('intro');
+const main = document.getElementById('main-card');
+const side = document.getElementById('side-card');
+const status = document.getElementById('status');
+let selectedTime = '';
+let pending = true;
+let booked = '';
+let unavailable = false;
+let duration = 45;
+
+const notify = message => {
+  status.hidden = false;
+  status.textContent = message;
+};
+
+const patient = () => {
+  heading.textContent = 'Solicitar cita';
+  intro.textContent = 'Consulta los horarios disponibles y el estado de tu solicitud.';
+  main.innerHTML = '<h2>Buscar disponibilidad</h2><label for="specialty">Especialidad</label><select id="specialty"><option>Medicina general</option></select><label for="day">Fecha de demostración</label><select id="day"><option>15 de diciembre</option></select><div class="hours" aria-label="Horarios disponibles"></div><div class="actions"><button id="confirm" disabled>Confirmar cita</button><button id="request" class="secondary">Solicitar sin horario</button></div>';
+  side.innerHTML = '<h2>Mis citas</h2><div id="appointments" aria-live="polite"></div>';
+  const list = document.getElementById('appointments');
+  const confirm = document.getElementById('confirm');
+  const update = () => {
+    const state = document.createElement('span');
+    state.className = 'pill';
+    state.textContent = booked ? 'Confirmada · ' + booked : pending ? 'Pendiente de asignación' : 'Sin solicitudes';
+    list.replaceChildren(state);
+    if (booked) {
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'secondary';
+      cancel.textContent = 'Cancelar cita simulada';
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      actions.append(cancel);
+      list.append(actions);
+      cancel.addEventListener('click', () => {
+        booked = '';
+        update();
+        notify('Cita cancelada en el prototipo.');
+      });
+    }
+  };
+  for (const hour of (unavailable ? ['09:15', '09:30'] : ['08:00', '08:15', '08:30', '09:15', '09:30'])) {
+    const button = document.createElement('button');
+    button.className = 'secondary';
+    button.setAttribute('aria-pressed', 'false');
+    button.textContent = hour;
+    button.addEventListener('click', () => {
+      selectedTime = hour;
+      main.querySelectorAll('.hours button').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+      confirm.disabled = false;
+    });
+    main.querySelector('.hours').append(button);
+  }
+  confirm.addEventListener('click', () => {
+    booked = selectedTime;
+    pending = false;
+    update();
+    notify('Cita simulada confirmada a las ' + booked + ' con una duración de ' + duration + ' minutos.');
+  });
+  document.getElementById('request').addEventListener('click', () => {
+    pending = true;
+    update();
+    notify('Solicitud simulada guardada como pendiente.');
+  });
+  update();
+};
+
+const reception = () => {
+  heading.textContent = 'Gestionar solicitudes';
+  intro.textContent = 'Asigna un horario a las solicitudes pendientes de recepción.';
+  main.innerHTML = '<h2>Solicitudes</h2><div class="entry"><strong>Paciente de demostración</strong><span id="request-state" class="pill"></span><label for="assign-hour">Asignar horario</label><select id="assign-hour"><option>09:15</option><option>09:30</option></select><div class="actions"><button id="assign">Asignar cita</button></div></div>';
+  side.innerHTML = '<h2>Paciente</h2><div class="entry"><strong>Paciente de demostración</strong><span class="muted">Perfil registrado por recepción</span></div>';
+  document.getElementById('request-state').textContent = booked ? 'Confirmada · ' + booked : pending ? 'Pendiente' : 'Sin solicitudes';
+  const assign = document.getElementById('assign');
+  assign.disabled = !pending;
+  assign.addEventListener('click', () => {
+    booked = document.getElementById('assign-hour').value;
+    pending = false;
+    document.getElementById('request-state').textContent = 'Confirmada · ' + booked;
+    assign.disabled = true;
+    notify('Horario asignado en el prototipo.');
+  });
+};
+
+const professional = () => {
+  heading.textContent = 'Mi agenda';
+  intro.textContent = 'Consulta tu jornada y actualiza una franja de demostración.';
+  main.innerHTML = '<h2>15 de diciembre</h2><div class="entry"><strong>08:00–09:00</strong><span id="availability" class="pill"></span><div class="actions"><button id="toggle"></button></div></div><div class="entry"><strong>09:15–12:00</strong><span class="pill">Disponible</span></div>';
+  side.innerHTML = '<h2>Citas asignadas</h2><div class="entry"><strong id="assigned"></strong></div>';
+  document.getElementById('assigned').textContent = booked ? 'Paciente de demostración · ' + booked : 'Sin citas asignadas';
+  const toggle = document.getElementById('toggle');
+  const paint = () => {
+    document.getElementById('availability').textContent = unavailable ? 'Bloqueado' : 'Disponible';
+    toggle.textContent = unavailable ? 'Restablecer franja' : 'Bloquear franja';
+  };
+  toggle.addEventListener('click', () => {
+    if (!unavailable && booked && booked < '09:00') {
+      notify('La franja tiene una cita confirmada.');
+      return;
+    }
+    unavailable = !unavailable;
+    paint();
+    notify('Agenda simulada actualizada.');
+  });
+  paint();
+};
+
+const admin = () => {
+  heading.textContent = 'Administrar especialidades';
+  intro.textContent = 'Configura la duración de las citas por especialidad.';
+  main.innerHTML = '<h2>Medicina general</h2><form id="config"><label for="duration">Duración en minutos</label><input id="duration" type="number" required min="1" max="1440"><div class="actions"><button>Guardar duración</button></div></form>';
+  side.innerHTML = '<h2>Perfiles del sistema</h2><div class="entry">Administración</div><div class="entry">Recepción</div><div class="entry">Profesional de la salud</div><div class="entry">Paciente</div>';
+  document.getElementById('duration').value = duration;
+  document.getElementById('config').addEventListener('submit', event => {
+    event.preventDefault();
+    duration = Number(document.getElementById('duration').value);
+    notify('La duración de demostración se actualizó a ' + duration + ' minutos.');
+  });
+};
+
+const views = { 'Paciente': patient, 'Recepción': reception, 'Profesional': professional, 'Administración': admin };
+document.getElementById('start').addEventListener('submit', event => {
+  event.preventDefault();
+  login.hidden = true;
+  panel.hidden = false;
+  back.hidden = false;
+  status.hidden = true;
+  views[document.getElementById('role').value]();
+  heading.focus();
+});
+back.addEventListener('click', () => {
+  panel.hidden = true;
+  login.hidden = false;
+  back.hidden = true;
+  document.getElementById('login-title').focus();
+});
+</script>
+</body>
+</html>
